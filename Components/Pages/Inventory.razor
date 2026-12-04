@@ -4,6 +4,8 @@
 @using Microsoft.AspNetCore.Authorization
 @using GBS_Web.Data
 @using Equipamento = GBS_Web.Models.Equipamento
+@using InventoryFilter = GBS_Web.Models.InventoryFilter
+@using InventoryFilterOptions = GBS_Web.Models.InventoryFilterOptions
 @inject EquipamentoRepository Repository
 
 <PageTitle>Inventory</PageTitle>
@@ -36,9 +38,64 @@
     <button class="btn btn-primary" @onclick="OpenAddModal">+ Add Equipment</button>
 </div>
 
+@* Multi-select filters (AND with Search/Status above). Always open on md+; on phones it
+   collapses behind a toggle so the cards stay reachable. *@
+<div class="d-flex align-items-center gap-2 mb-2">
+    <button type="button" class="btn btn-sm btn-outline-secondary d-md-none" @onclick="() => _showFiltersMobile = !_showFiltersMobile">
+        @(_showFiltersMobile ? "Hide filters" : "Show filters")
+        @if (!_filter.IsEmpty)
+        {
+            <span class="badge bg-primary rounded-pill ms-1">@_filter.ActiveCount</span>
+        }
+    </button>
+    <span class="small text-muted d-none d-md-inline">
+        @(_filter.IsEmpty ? "No filters active" : $"{_filter.ActiveCount} filter(s) active")
+    </span>
+    @if (!_filter.IsEmpty)
+    {
+        <button type="button" class="btn btn-sm btn-link p-0" @onclick="ClearFiltersAsync">Clear filters</button>
+    }
+</div>
+
+<div class="@(_showFiltersMobile ? "d-block" : "d-none d-md-block") mb-3">
+    @if (_filterOptions is null)
+    {
+        <p class="small text-muted mb-0"><em>Loading filters...</em></p>
+    }
+    else
+    {
+        <div class="row row-cols-1 row-cols-sm-2 row-cols-lg-3 row-cols-xxl-6 g-2">
+            <div class="col">
+                <CheckboxFilterGroup Title="Manufacturer" Options="_filterOptions.Manufacturers"
+                                     Selected="_filter.Manufacturers" OnChanged="OnFilterChangedAsync" />
+            </div>
+            <div class="col">
+                <CheckboxFilterGroup Title="Model" Options="VisibleModels"
+                                     Selected="_filter.Models" OnChanged="OnFilterChangedAsync" />
+            </div>
+            <div class="col">
+                <CheckboxFilterGroup Title="Processor" Options="VisibleProcessors"
+                                     Selected="_filter.Processors" OnChanged="OnFilterChangedAsync" />
+            </div>
+            <div class="col">
+                <CheckboxFilterGroup Title="Status" Options="_filterOptions.Statuses"
+                                     Selected="_filter.Statuses" OnChanged="OnFilterChangedAsync" />
+            </div>
+            <div class="col">
+                <CheckboxFilterGroup Title="Source Batch" Options="_filterOptions.SourceBatches"
+                                     Selected="_filter.SourceBatches" OnChanged="OnFilterChangedAsync" />
+            </div>
+            <div class="col">
+                <CheckboxFilterGroup Title="Screen" Options="_filterOptions.ScreenSizes"
+                                     Selected="_filter.ScreenSizes" OnChanged="OnFilterChangedAsync" />
+            </div>
+        </div>
+    }
+</div>
+
 @if (!_loading && IsFiltered)
 {
-    <p class="text-muted mb-2">Showing <strong>@_equipment.Count</strong> unit(s) matching the current filter.</p>
+    <p class="text-muted mb-2">Showing <strong>@_equipment.Count</strong> of @_loaded.Count unit(s) matching the current filter.</p>
 }
 
 @if (_loading)
@@ -250,7 +307,13 @@ else
 }
 
 @code {
+    // _loaded = PROC_SELECT_FILTRO result for the current Search/Status;
+    // _equipment = _loaded after the checkbox filters (what the table/cards show).
+    private List<Equipamento> _loaded = new();
     private List<Equipamento> _equipment = new();
+    private readonly InventoryFilter _filter = new();
+    private InventoryFilterOptions? _filterOptions;
+    private bool _showFiltersMobile;
     private List<string> _manufacturers = new();
     private bool _loading = true;
     private bool _showAddModal;
@@ -259,22 +322,71 @@ else
     private string _search = "";
     private string _statusFilter = "";
 
-    private bool IsFiltered => !string.IsNullOrWhiteSpace(_search) || !string.IsNullOrWhiteSpace(_statusFilter);
+    private bool IsFiltered => !string.IsNullOrWhiteSpace(_search) || !string.IsNullOrWhiteSpace(_statusFilter) || !_filter.IsEmpty;
     private Equipamento _newEquipamento = NewEmptyEquipamento();
 
     protected override async Task OnInitializedAsync()
     {
         await LoadEquipmentAsync();
         _manufacturers = await Repository.GetManufacturersAsync();
+        _filterOptions = await Repository.GetFilterOptionsAsync();
     }
 
     private async Task LoadEquipmentAsync()
     {
         _loading = true;
-        _equipment = await Repository.GetAllAsync(
+        _loaded = await Repository.GetAllAsync(
             string.IsNullOrWhiteSpace(_search) ? null : _search.Trim(),
             string.IsNullOrWhiteSpace(_statusFilter) ? null : _statusFilter);
+        ApplyCheckboxFilters();
         _loading = false;
+    }
+
+    // Checkbox changes re-filter in memory — no DB round trip, so it's instant.
+    private void ApplyCheckboxFilters() => _equipment = _filter.Apply(_loaded);
+
+    private Task OnFilterChangedAsync()
+    {
+        PruneCascadedSelections();
+        ApplyCheckboxFilters();
+        return Task.CompletedTask;
+    }
+
+    private Task ClearFiltersAsync()
+    {
+        _filter.Clear();
+        ApplyCheckboxFilters();
+        return Task.CompletedTask;
+    }
+
+    // Model list narrows to the checked Manufacturers; Processor list narrows to the
+    // checked Manufacturers + Models (desktop's recarregarModelosPorManufacturer /
+    // recarregarProcessoresPorModelo). Nothing checked upstream = full DISTINCT list.
+    private IReadOnlyList<string> VisibleModels =>
+        _filterOptions is null ? Array.Empty<string>()
+        : _filter.Manufacturers.Count == 0 ? _filterOptions.Models
+        : Distinct(_filterOptions.Combos
+              .Where(c => _filter.Manufacturers.Contains(c.Manufacturer))
+              .Select(c => c.Model));
+
+    private IReadOnlyList<string> VisibleProcessors =>
+        _filterOptions is null ? Array.Empty<string>()
+        : _filter.Manufacturers.Count == 0 && _filter.Models.Count == 0 ? _filterOptions.Processors
+        : Distinct(_filterOptions.Combos
+              .Where(c => (_filter.Manufacturers.Count == 0 || _filter.Manufacturers.Contains(c.Manufacturer))
+                       && (_filter.Models.Count == 0 || _filter.Models.Contains(c.Model)))
+              .Select(c => c.Processor));
+
+    private static List<string> Distinct(IEnumerable<string> values) =>
+        new SortedSet<string>(values.Where(v => !string.IsNullOrWhiteSpace(v)), StringComparer.OrdinalIgnoreCase).ToList();
+
+    // A checked Model/Processor that is no longer listed (its Manufacturer was unchecked)
+    // is dropped, like the desktop — otherwise it would silently filter with no visible checkbox.
+    private void PruneCascadedSelections()
+    {
+        if (_filterOptions is null) return;
+        _filter.Models.IntersectWith(VisibleModels);
+        _filter.Processors.IntersectWith(VisibleProcessors);
     }
 
     private string ReportUrl(string format)
@@ -282,6 +394,7 @@ else
         var query = new List<string>();
         if (!string.IsNullOrWhiteSpace(_search)) query.Add($"search={Uri.EscapeDataString(_search.Trim())}");
         if (!string.IsNullOrWhiteSpace(_statusFilter)) query.Add($"status={Uri.EscapeDataString(_statusFilter)}");
+        query.AddRange(_filter.ToQueryParts());
         var qs = query.Count > 0 ? "?" + string.Join("&", query) : "";
         return $"/inventory/report/{format}{qs}";
     }
@@ -338,6 +451,8 @@ else
             await Repository.AddAsync(_newEquipamento);
             _showAddModal = false;
             await LoadEquipmentAsync();
+            // New unit may bring a new Manufacturer/Model/Batch value — refresh the checkbox lists.
+            _filterOptions = await Repository.GetFilterOptionsAsync();
         }
         catch (Exception ex)
         {

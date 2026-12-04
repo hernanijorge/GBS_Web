@@ -258,6 +258,65 @@ public class EquipamentoRepository
         return list;
     }
 
+    // Checkbox values for the Inventory filter panel. One SELECT DISTINCT per column
+    // (trimmed, nulls/blank skipped), de-duplicated case-insensitively so "Dell" and
+    // "DELL" show once — matching how the filter compares values.
+    public async Task<Models.InventoryFilterOptions> GetFilterOptionsAsync()
+    {
+        var options = new Models.InventoryFilterOptions();
+
+        using var connection = new OracleConnection(_connectionString);
+        await connection.OpenAsync();
+
+        options.Manufacturers = await DistinctAsync(connection, "MARCA");
+        options.Models = await DistinctAsync(connection, "MODEL");
+        options.Processors = await DistinctAsync(connection, "PROCESSADOR");
+        options.Statuses = await DistinctAsync(connection, "STATUS");
+        options.SourceBatches = await DistinctAsync(connection, "SOURCE_BATCH");
+        options.ScreenSizes = await DistinctAsync(connection, "SCREEN_SIZE");
+
+        using var command = connection.CreateCommand();
+        command.CommandType = CommandType.Text;
+        command.CommandText =
+            "SELECT DISTINCT TRIM(MARCA), TRIM(MODEL), TRIM(PROCESSADOR) FROM TBL_EQUIPAMENTO";
+        using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            options.Combos.Add((
+                reader.IsDBNull(0) ? "" : reader.GetString(0),
+                reader.IsDBNull(1) ? "" : reader.GetString(1),
+                reader.IsDBNull(2) ? "" : reader.GetString(2)));
+        }
+
+        return options;
+    }
+
+    // Column names are fixed literals from GetFilterOptionsAsync, never user input.
+    private static async Task<List<string>> DistinctAsync(OracleConnection connection, string column)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandType = CommandType.Text;
+        command.CommandText =
+            $"SELECT DISTINCT TRIM({column}) FROM TBL_EQUIPAMENTO WHERE TRIM({column}) IS NOT NULL";
+
+        var set = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            if (!reader.IsDBNull(0)) set.Add(reader.GetString(0));
+        }
+        return set.ToList();
+    }
+
+    private static bool HasColumn(OracleDataReader reader, string name)
+    {
+        for (var i = 0; i < reader.FieldCount; i++)
+        {
+            if (string.Equals(reader.GetName(i), name, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
     private static OracleParameter AddParam(
         OracleCommand command, string name, OracleDbType type, object? value,
         ParameterDirection direction = ParameterDirection.Input, int size = 0)
@@ -289,7 +348,10 @@ public class EquipamentoRepository
             DataCadastro = reader["DATA_CADASTRO"] is DBNull ? null : Convert.ToDateTime(reader["DATA_CADASTRO"]),
             DataAtualizacao = reader["DATA_ATUALIZACAO"] is DBNull ? null : Convert.ToDateTime(reader["DATA_ATUALIZACAO"]),
             StatusDescricao = reader["STATUS_DESCRICAO"] as string,
-            SourceBatch = reader["SOURCE_BATCH"] as string
+            SourceBatch = reader["SOURCE_BATCH"] as string,
+            // PROC_SELECT_FILTRO returns SCREEN_SIZE in the current PACK_EQUIPAMENTO;
+            // guarded so an older package without it still loads (filter just won't match).
+            ScreenSize = HasColumn(reader, "SCREEN_SIZE") ? reader["SCREEN_SIZE"] as string : null
         };
     }
 }

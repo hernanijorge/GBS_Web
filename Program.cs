@@ -2,6 +2,7 @@ using System.Security.Claims;
 using GBS_Web.Components;
 using GBS_Web.Data;
 using GBS_Web.Services;
+using InventoryFilter = GBS_Web.Models.InventoryFilter;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
@@ -121,16 +122,34 @@ app.MapGet("/shipments/{remessaRef}/excel", async (string remessaRef, RemessaRep
 // (ColetarItensRelatorio's fallback when no custom list/checkbox selection is
 // active). See docs/DEPLOY_LOG.md Fase E for why the custom-list/checkbox
 // modes weren't ported.
-app.MapGet("/inventory/report/pdf", async (string? search, string? status, EquipamentoRepository equipamentoRepository) =>
+// Optional repeated params (?mfr=DELL&mfr=HP&st=IN_STOCK...) = the Inventory checkbox
+// filters, applied exactly like the screen does (InventoryFilter).
+app.MapGet("/inventory/report/pdf", async (string? search, string? status,
+    [FromQuery(Name = InventoryFilter.QManufacturer)] string[]? mfr,
+    [FromQuery(Name = InventoryFilter.QModel)] string[]? model,
+    [FromQuery(Name = InventoryFilter.QProcessor)] string[]? cpu,
+    [FromQuery(Name = InventoryFilter.QStatus)] string[]? st,
+    [FromQuery(Name = InventoryFilter.QBatch)] string[]? batch,
+    [FromQuery(Name = InventoryFilter.QScreen)] string[]? screen,
+    EquipamentoRepository equipamentoRepository) =>
 {
-    var items = await equipamentoRepository.GetAllAsync(search, status);
+    var items = InventoryFilter.FromQuery(mfr, model, cpu, st, batch, screen)
+        .Apply(await equipamentoRepository.GetAllAsync(search, status));
     var pdfBytes = InventoryReportGenerator.GeneratePdf(items);
     return Results.File(pdfBytes, "application/pdf", $"InventoryReport_{DateTime.Now:yyyyMMdd_HHmmss}.pdf");
 }).RequireAuthorization();
 
-app.MapGet("/inventory/report/excel", async (string? search, string? status, EquipamentoRepository equipamentoRepository) =>
+app.MapGet("/inventory/report/excel", async (string? search, string? status,
+    [FromQuery(Name = InventoryFilter.QManufacturer)] string[]? mfr,
+    [FromQuery(Name = InventoryFilter.QModel)] string[]? model,
+    [FromQuery(Name = InventoryFilter.QProcessor)] string[]? cpu,
+    [FromQuery(Name = InventoryFilter.QStatus)] string[]? st,
+    [FromQuery(Name = InventoryFilter.QBatch)] string[]? batch,
+    [FromQuery(Name = InventoryFilter.QScreen)] string[]? screen,
+    EquipamentoRepository equipamentoRepository) =>
 {
-    var items = await equipamentoRepository.GetAllAsync(search, status);
+    var items = InventoryFilter.FromQuery(mfr, model, cpu, st, batch, screen)
+        .Apply(await equipamentoRepository.GetAllAsync(search, status));
     var excelBytes = InventoryReportGenerator.GenerateExcel(items);
     return Results.File(excelBytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"InventoryReport_{DateTime.Now:yyyyMMdd_HHmmss}.xlsx");
 }).RequireAuthorization();

@@ -1,0 +1,56 @@
+@* One multi-select filter group (title + scrollable checkbox list), like the desktop's
+   CheckedListBox cards. Generic on purpose so other screens can reuse it later.
+   Selected is mutated in place; OnChanged fires after every toggle/clear. *@
+
+<div class="card h-100 checkbox-filter-group">
+    <div class="card-header py-1 px-2 d-flex align-items-center gap-1">
+        <span class="fw-semibold small">@Title</span>
+        @if (Selected.Count > 0)
+        {
+            <span class="badge bg-primary rounded-pill">@Selected.Count</span>
+            <button type="button" class="btn btn-link btn-sm p-0 ms-auto small text-decoration-none"
+                    @onclick="ClearAsync">clear</button>
+        }
+    </div>
+    <div class="card-body p-1 overflow-auto" style="max-height: @(MaxHeightPx)px;">
+        @if (Options.Count == 0)
+        {
+            <div class="text-muted small px-1">@EmptyText</div>
+        }
+        @for (var i = 0; i < Options.Count; i++)
+        {
+            var option = Options[i];
+            var id = $"{IdPrefix}-{i}";
+            <div class="form-check mb-0 small">
+                <input class="form-check-input" type="checkbox" id="@id"
+                       checked="@Selected.Contains(option)"
+                       @onchange="e => ToggleAsync(option, e.Value is true)" />
+                <label class="form-check-label text-break" for="@id">@option</label>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter, EditorRequired] public IReadOnlyList<string> Options { get; set; } = Array.Empty<string>();
+    [Parameter, EditorRequired] public HashSet<string> Selected { get; set; } = new();
+    [Parameter] public EventCallback OnChanged { get; set; }
+    [Parameter] public int MaxHeightPx { get; set; } = 160;
+    [Parameter] public string EmptyText { get; set; } = "(none)";
+
+    // Stable, HTML-safe id prefix per group so label "for" targets the right checkbox.
+    private string IdPrefix => "flt-" + new string(Title.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+
+    private async Task ToggleAsync(string option, bool isChecked)
+    {
+        if (isChecked) Selected.Add(option); else Selected.Remove(option);
+        await OnChanged.InvokeAsync();
+    }
+
+    private async Task ClearAsync()
+    {
+        Selected.Clear();
+        await OnChanged.InvokeAsync();
+    }
+}

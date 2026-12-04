@@ -24,6 +24,7 @@ public class Equipamento
     public string? CpuModel { get; set; }   // PROCESSADOR column
     public int? RamGb { get; set; }
     public int? StorageGb { get; set; }
+    public string? ScreenSize { get; set; } // SCREEN_SIZE column (e.g. 14", 15.6")
     public string ConditionStatus { get; set; } = "GOOD";
 
     // Write-only via PROC_INSERT — no PROC_SELECT_* cursor returns it back.
